@@ -191,6 +191,7 @@ internal sealed class AnnotationWindow : Window
     const double EdgeHit = 7;
 
     readonly ScreenShot _shot;
+    readonly App _app;
     readonly double _scale;
     readonly System.Drawing.Rectangle _monitor;
 
@@ -232,6 +233,7 @@ internal sealed class AnnotationWindow : Window
     public AnnotationWindow(ScreenShot shot, Int32Rect screenRect, App app)
     {
         _shot = shot;
+        _app = app;
         _rect = screenRect;
         _scale = Native.GetScaleForPoint(screenRect.X + screenRect.Width / 2, screenRect.Y + screenRect.Height / 2);
         _monitor = WinForms.Screen.FromPoint(new System.Drawing.Point(
@@ -395,6 +397,7 @@ internal sealed class AnnotationWindow : Window
             MakeToolButton("箭头", ToolKind.Arrow),
             MakeToolButton("画笔", ToolKind.Pen),
             MakeToolButton("文字", ToolKind.Text),
+            MakeButton("滚动截屏", StartScrollCapture),
             MakeButton("撤销", Undo),
             MakeButton("保存", SaveToFile),
             MakeButton("确认", SaveToClipboard),
@@ -821,6 +824,14 @@ internal sealed class AnnotationWindow : Window
             ConfigStore.Log($"导出尺寸异常: {target.PixelWidth}x{target.PixelHeight}, 期望 {width}x{height}");
         target.Freeze();
         return target;
+    }
+
+    void StartScrollCapture()
+    {
+        // 关闭本窗口并收起覆盖层，露出目标页面再开始滚动捕捉。
+        var region = _rect;
+        Close();
+        _app.BeginScrollCapture(region);
     }
 
     void SaveToFile()

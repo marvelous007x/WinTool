@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -72,5 +73,84 @@ public static class ScreenCapture
         encoder.Frames.Add(BitmapFrame.Create(image));
         using var fs = File.Create(path);
         encoder.Save(fs);
+    }
+
+    /// <summary>把图片复制到剪贴板（同时带 PNG 格式），剪贴板被占用时重试几次。</summary>
+    public static bool CopyToClipboard(BitmapSource image)
+    {
+        var data = new DataObject();
+        data.SetImage(image);
+        using var stream = new MemoryStream();
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(image));
+        encoder.Save(stream);
+        stream.Position = 0;
+        data.SetData("PNG", stream, true);
+
+        for (int attempt = 0; attempt < 5; attempt++)
+        {
+            try
+            {
+                Clipboard.SetDataObject(data, true);
+                return true;
+            }
+            catch (COMException)
+            {
+                Thread.Sleep(100);
+            }
+        }
+        return false;
+    }
+}
+
+/// <summary>可复用的区域抓取器：GDI DIB + BitBlt，供滚动截屏高频调用。</summary>
+public sealed class RegionGrabber : IDisposable
+{
+    readonly int _w, _h;
+    IntPtr _screenDc, _memDc, _dib, _oldDib, _bits;
+
+    public RegionGrabber(int width, int height)
+    {
+        _w = width;
+        _h = height;
+        _screenDc = Native.GetDC(IntPtr.Zero);
+        _memDc = Native.CreateCompatibleDC(_screenDc);
+        var bi = new Native.BITMAPINFOHEADER
+        {
+            biSize = Marshal.SizeOf<Native.BITMAPINFOHEADER>(),
+            biWidth = width,
+            biHeight = -height, // 负高度 = 自上而下
+            biPlanes = 1,
+            biBitCount = 32,
+        };
+        _dib = Native.CreateDIBSection(_screenDc, ref bi, 0, out _bits, IntPtr.Zero, 0);
+        if (_screenDc != IntPtr.Zero && _memDc != IntPtr.Zero && _dib != IntPtr.Zero)
+            _oldDib = Native.SelectObject(_memDc, _dib);
+        if (_screenDc == IntPtr.Zero || _memDc == IntPtr.Zero || _dib == IntPtr.Zero)
+        {
+            Dispose();
+            throw new InvalidOperationException("创建滚动截屏抓取缓冲区失败。");
+        }
+    }
+
+    public void Grab(int x, int y, int[] destination)
+    {
+        // 和 Stackshot 一致只用 SRCCOPY（不带 CAPTUREBLT）：遮罩、HUD、预览等分层窗口不会被截进画面。
+        if (!Native.BitBlt(_memDc, 0, 0, _w, _h, _screenDc, x, y, Native.SRCCOPY))
+            throw new InvalidOperationException($"区域截取失败，错误码 {Marshal.GetLastWin32Error()}");
+        Native.GdiFlush();
+        Marshal.Copy(_bits, destination, 0, destination.Length);
+    }
+
+    public void Dispose()
+    {
+        if (_dib != IntPtr.Zero)
+        {
+            if (_oldDib != IntPtr.Zero && _memDc != IntPtr.Zero) Native.SelectObject(_memDc, _oldDib);
+            Native.DeleteObject(_dib);
+            _dib = IntPtr.Zero;
+        }
+        if (_memDc != IntPtr.Zero) { Native.DeleteDC(_memDc); _memDc = IntPtr.Zero; }
+        if (_screenDc != IntPtr.Zero) { Native.ReleaseDC(IntPtr.Zero, _screenDc); _screenDc = IntPtr.Zero; }
     }
 }

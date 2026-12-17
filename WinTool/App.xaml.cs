@@ -28,6 +28,7 @@ public partial class App : Application
     bool _exiting;
     bool _cleaned;
     bool _hotkeyMuted;
+    bool _scrollCapturing;
 
     public AppConfig Config { get; private set; } = new();
     public bool IsExiting => _exiting;
@@ -195,7 +196,7 @@ public partial class App : Application
 
     async void BeginScreenshot(bool waitForMenu = false)
     {
-        if (SelectionSession.Active) return; // 已有截图会话（框选中或标注中）
+        if (SelectionSession.Active || _scrollCapturing) return; // 已有截图会话（框选中、标注中或滚动截屏中）
         try
         {
             // 只有从托盘菜单触发时才需要等菜单/阴影消失；热键触发不等待，响应更快。
@@ -227,6 +228,39 @@ public partial class App : Application
         {
             ConfigStore.Log("截图失败", ex);
             _tray?.ShowBalloonTip(3000, "WinTool", "截图失败：" + ex.Message, WinForms.ToolTipIcon.Error);
+        }
+    }
+
+    public async void BeginScrollCapture(Int32Rect region)
+    {
+        if (_scrollCapturing || ScrollCapture.Active) return;
+        if (region.Width < 40 || region.Height < 40)
+        {
+            _tray?.ShowBalloonTip(3000, "WinTool",
+                "选区太小，滚动截屏至少需要 40 × 40 像素。", WinForms.ToolTipIcon.Info);
+            return;
+        }
+        _scrollCapturing = true;
+        try
+        {
+            var result = await ScrollCapture.CaptureAsync(region);
+            if (result is null) return; // 取消：静默结束
+            if (!ScreenCapture.CopyToClipboard(result))
+            {
+                ConfigStore.Log("滚动截屏复制到剪贴板失败：剪贴板被占用");
+                _tray?.ShowBalloonTip(3000, "WinTool",
+                    "复制失败：剪贴板被其他程序占用。", WinForms.ToolTipIcon.Error);
+            }
+        }
+        catch (Exception ex)
+        {
+            ConfigStore.Log("滚动截屏失败", ex);
+            _tray?.ShowBalloonTip(3000, "WinTool",
+                "滚动截屏失败：" + ex.Message, WinForms.ToolTipIcon.Error);
+        }
+        finally
+        {
+            _scrollCapturing = false;
         }
     }
 
